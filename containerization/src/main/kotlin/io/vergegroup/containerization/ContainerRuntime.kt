@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** A persisted session's metadata. [instance] is available only while the session is running. */
 class Entry<C, I : ContainerInstance> internal constructor(
     val id: UUID,
     val configuration: C,
@@ -26,6 +27,10 @@ class Entry<C, I : ContainerInstance> internal constructor(
     val instance: I? get() = if (state.value == Phase.Running) current else null
 }
 
+/**
+ * Manages sessions in a single Android process. Keep one runtime per namespace and
+ * storage root. Call [bootstrap] at launch before choosing or creating a session.
+ */
 class ContainerRuntime<C, I : ContainerInstance> internal constructor(
     rootDirectory: File,
     private val namespace: String,
@@ -60,6 +65,10 @@ class ContainerRuntime<C, I : ContainerInstance> internal constructor(
 
     fun entry(id: UUID) = entries.value.find { it.id == id }
 
+    /**
+     * Restores entries without starting them. For interrupted creations and retirements,
+     * [beforeRemoving] runs on IO before local deletion and should be safe to repeat.
+     */
     suspend fun bootstrap(beforeRemoving: suspend (UUID) -> Unit = {}): BootstrapReport = catalog.withLock {
         val restored = mutableListOf<Entry<C, I>>()
         val report = withContext(Dispatchers.IO) {
@@ -72,6 +81,7 @@ class ContainerRuntime<C, I : ContainerInstance> internal constructor(
         report
     }
 
+    /** Starts a new session and adds its entry once startup succeeds. */
     suspend fun create(configuration: C): Entry<C, I> = withContext(dispatcher) {
         val item = Entry<C, I>(UUID.randomUUID(), configuration, System.currentTimeMillis())
         catalog.withLock {
@@ -83,6 +93,7 @@ class ContainerRuntime<C, I : ContainerInstance> internal constructor(
         item
     }
 
+    /** Returns the shared instance for [id], starting it on first access after restoration. */
     suspend fun instance(id: UUID): I = withContext(dispatcher) {
         val item = requireNotNull(entry(id)) { "Unknown container $id" }
         check(item.state.value != Entry.Phase.Retiring) { "Container $id is retiring" }
@@ -118,6 +129,10 @@ class ContainerRuntime<C, I : ContainerInstance> internal constructor(
         }
     }
 
+    /**
+     * Drains session tasks and marks storage for removal on a later launch.
+     * Call from outside the session's tasks. Retry if shutdown fails.
+     */
     suspend fun retire(id: UUID): Unit = withContext(dispatcher) {
         val item = requireNotNull(entry(id)) { "Unknown container $id" }
         val attempt = CompletableDeferred<Unit>()
@@ -164,6 +179,7 @@ class ContainerRuntime<C, I : ContainerInstance> internal constructor(
         retained.update { it - item }
     }
 
+    /** Retires [id], then starts a new session with the same configuration and a fresh UUID. */
     suspend fun replace(id: UUID): Entry<C, I> {
         val configuration = requireNotNull(entry(id)).configuration
         retire(id)

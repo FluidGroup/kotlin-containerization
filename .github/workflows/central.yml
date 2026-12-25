@@ -1,0 +1,70 @@
+name: Stage on Maven Central
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+concurrency: central-${{ github.ref }}
+
+jobs:
+  stage:
+    runs-on: ubuntu-24.04
+    environment: maven-central
+    timeout-minutes: 30
+    steps:
+      - name: Require a version tag
+        run: |
+          [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Select a release tag, for example 0.1.1"
+            exit 1
+          }
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and test without credentials
+        run: |
+          test -s LICENSE || { echo "::error::Release license is missing"; exit 1; }
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
+          ./gradlew --no-daemon test lintDebug assembleRelease publishReleasePublicationToBuildRepository
+          grep -Fq "<tag>$GITHUB_REF_NAME</tag>" containerization/build/publications/release/pom-default.xml
+      - name: Sign release artifacts
+        env:
+          CENTRAL_SIGNING_KEY: ${{ secrets.CENTRAL_SIGNING_KEY }}
+          CENTRAL_SIGNING_PASSWORD: ${{ secrets.CENTRAL_SIGNING_PASSWORD }}
+        run: ./gradlew --offline --no-daemon --no-configuration-cache centralBundle
+      - name: Check the release archive
+        run: python3 scripts/check-central-bundle.py "containerization/build/central/containerization-$GITHUB_REF_NAME-central.zip"
+      - name: Upload for manual publication and wait for validation
+        env:
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: |
+          set -euo pipefail
+          token="$(printf '%s:%s' "${CENTRAL_USERNAME:?}" "${CENTRAL_PASSWORD:?}" | base64 | tr -d '\n')"
+          echo "::add-mask::$token"
+          portal() {
+            curl --fail-with-body --silent --show-error --max-time 90 --request POST \
+              --header @- "$@" <<<"Authorization: Bearer $token"
+          }
+          api=https://central.sonatype.com/api/v1/publisher
+          bundle="containerization/build/central/containerization-$GITHUB_REF_NAME-central.zip"
+          id="$(portal --form "bundle=@$bundle;type=application/octet-stream" "$api/upload?publishingType=USER_MANAGED")"
+          [[ "$id" =~ ^[a-fA-F0-9-]{36}$ ]]
+          echo "Deployment $id" >> "$GITHUB_STEP_SUMMARY"
+          for attempt in {1..40}; do
+            result="$(portal "$api/status?id=$id")"
+            state="$(jq -er .deploymentState <<<"$result")"
+            echo "Validation check $attempt for $id returned $state"
+            case "$state" in
+              PENDING|VALIDATING) sleep 15 ;;
+              VALIDATED) echo "Ready for review in the Central Portal." >> "$GITHUB_STEP_SUMMARY"; exit 0 ;;
+              *) jq . <<<"$result"; exit 1 ;;
+            esac
+          done
+          echo "::error::Validation pending. Check deployment $id before retrying."
+          exit 1

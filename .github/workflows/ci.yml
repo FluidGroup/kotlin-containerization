@@ -31,3 +31,23 @@ jobs:
         run: >-
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
       - run: ./gradlew test lintDebug assembleRelease
+      - name: Test the Central bundle with a disposable signing key
+        run: |
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          export CENTRAL_SIGNING_PASSWORD=ci-only
+          gpg_ci() {
+            gpg --batch --pinentry-mode loopback --passphrase "$CENTRAL_SIGNING_PASSWORD" "$@"
+          }
+          gpg_ci --quick-gen-key 'CI <ci@example.invalid>' rsa2048 sign 1d
+          CENTRAL_SIGNING_KEY="$(gpg_ci --armor --export-secret-keys ci@example.invalid)"
+          export CENTRAL_SIGNING_KEY
+          ./gradlew --no-daemon --no-configuration-cache centralBundle
+          bundle=(containerization/build/central/*-central.zip)
+          python3 scripts/check-central-bundle.py "${bundle[0]}"
+          unpacked="$(mktemp -d)"
+          unzip -q "${bundle[0]}" -d "$unpacked"
+          shopt -s globstar
+          for signature in "$unpacked"/**/*.asc; do
+            gpg --batch --verify "$signature" "${signature%.asc}"
+          done

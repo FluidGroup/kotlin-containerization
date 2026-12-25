@@ -6,6 +6,22 @@ by asking the application runtime for its UUID.
 
 See also [swift-containerization](https://github.com/FluidGroup/swift-containerization).
 
+## Install from Maven Central
+
+The first Central release is in preparation. Use [the Git tag](#install-from-git)
+until the version is listed on [Maven Central](https://central.sonatype.com/artifact/io.vergegroup/containerization).
+Once published, use `google()` and `mavenCentral()` in your repository settings
+and add the binary dependency to your Android module:
+
+```kotlin
+dependencies {
+    implementation("io.vergegroup:containerization:0.1.1")
+}
+```
+
+Remove any `sourceControl` mapping for this module when switching to the AAR.
+The Android minimum is API 26 for both installation methods.
+
 ## Install from Git
 
 The library requires Android 8.0 (API 26) or later. Add this block to the
@@ -43,6 +59,8 @@ To use a local Maven repository instead, run
 `./gradlew publishReleasePublicationToBuildRepository` and add
 `containerization/build/repository` to your app's repositories using its
 absolute path. Omit the sourceControl block in this case.
+
+See [Publishing a release](RELEASING.md) to sign, validate and stage a Central bundle.
 
 ## Usage
 
@@ -113,3 +131,7 @@ Cleanup runs before preferences and files are deleted. Make external cleanup
 idempotent. Failures appear in removalFailures and are retried on a later
 bootstrap. Unreadable configurations remain on disk. A runtime never removes
 files for an ID it already used. Android and Swift use separate storage formats.
+
+## License
+
+[MIT License](LICENSE), copyright 2026 Fluid Group.

@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.util.UUID
 import kotlinx.coroutines.*
 
+/** Cleanup and configuration failures by container ID from [ContainerRuntime.bootstrap]. */
 data class BootstrapReport(
     val removalFailures: Map<UUID, Exception>,
     val unreadable: Map<UUID, Exception>,
